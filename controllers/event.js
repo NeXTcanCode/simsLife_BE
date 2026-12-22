@@ -5,7 +5,14 @@ import {domains} from '../models/domain.js';
 import {callGroq} from '../services/groqService.js';
 import {candidates,applyReaction,livingSims} from '../services/gameEngine.js';
 import {clean,fail,id} from '../middleware/helpers.js';
-const profile=s=>({id:String(s._id),name:s.name,backstory:s.backstory,age:s.age,financialCushionMonths:s.financialCushionMonths,marketValue:s.marketValue,activeDomains:s.activeDomains,traits:s.traits,meters:s.meters,biggestFear:s.biggestFear,politics:s.politics,faith:s.faith,relationships:s.relationships});
+const profile=s=>({id:String(s._id),name:s.name,backstory:s.backstory,age:s.age,financialCushionMonths:s.financialCushionMonths,marketValue:s.marketValue,activeDomains:s.activeDomains,traits:s.traits,meters:s.meters,biggestFear:s.currentFear??s.biggestFear,currentSummary:s.currentSummary||s.backstory,politics:s.politics,faith:s.faith,relationships:s.relationships});
+function updateCurrentProfile(sim,result){
+ const summary=typeof result.currentSummary==='string'?result.currentSummary.trim().slice(0,2000):'';
+ const fear=typeof result.currentFear==='string'?result.currentFear.trim().slice(0,500):null;
+ if(summary) sim.currentSummary=summary;
+ if(fear!==null) sim.currentFear=fear;
+ return summary||fear!==null?{summary:sim.currentSummary||'',fear:sim.currentFear??sim.biggestFear??''}:undefined;
+}
 export async function submit(req,res){
  const eventText=clean(req.body.eventText,4000);
  const sims=await Sim.find({owner:req.userId});
@@ -21,7 +28,7 @@ export async function submit(req,res){
   return reaction?[{turn:log.turnNumber,event:log.originalEventText||log.eventText,narrative:reaction.narrative,personalityChange:reaction.personalityChange}]:[];
  }).slice(0,6).reverse()]));
  let output={reactions:[]};
- if(selected.length) output=await callGroq('Resolve fictional life event. Return {deceasedSimIds:string[],reactions:[{simId,domain,meterDeltas:{meterName:number},narrative,traitChanges:{traitName:number},personalityReason:string,offerIntervention:boolean,interventionChoices:string[]}]}. Only include a sim ID in deceasedSimIds when the event explicitly states that this character dies. Never infer death from figurative language, danger or the death of another person. A personal update concerns the target first; other listed characters may experience indirect effects. Use backstories to assess local and economic events even when no Sim is named. Return one combined reaction per affected Sim, using their exact id as simId. Include changes across all affected active meters in a flat meterDeltas object. Set domain to the primary affected active domain. Only use active domains and their meters. Typical deltas 5-35, severe up to 50. Respect traits. Use each character’s own history to maintain continuity. For significant experiences suggest lasting trait changes of -1, 0, or 1 only when justified, with a brief personalityReason. Omit traitChanges for ordinary events. Meter map '+JSON.stringify(domains),{eventText,scope:target?'personal':'global',targetSimId:targetId,histories,sims:selected.map(profile)});
+ if(selected.length) output=await callGroq('Resolve fictional life event. Return {deceasedSimIds:string[],reactions:[{simId,domain,meterDeltas:{meterName:number},narrative,currentSummary:string,currentFear:string,traitChanges:{traitName:number},personalityReason:string,offerIntervention:boolean,interventionChoices:string[]}]}. Only include a sim ID in deceasedSimIds when the event explicitly states that this character dies. Never infer death from figurative language, danger or the death of another person. A personal update concerns the target first; other listed characters may experience indirect effects. Use backstories to assess local and economic events even when no Sim is named. Return one combined reaction per affected Sim, using their exact id as simId. Include changes across all affected active meters in a flat meterDeltas object. Set domain to the primary affected active domain. Only use active domains and their meters. Typical deltas 5-35, severe up to 50. Respect traits. For each affected character return currentSummary, a concise present-day account of their circumstances after this event, and currentFear, their current main concern or an empty string if none. Update outdated jobs, wealth, relationships and fears when the story supports it. Never invent achievements or transfer another character’s details. Use each character’s own history to maintain continuity. For significant experiences suggest lasting trait changes of -1, 0, or 1 only when justified, with a brief personalityReason. Omit traitChanges for ordinary events. Meter map '+JSON.stringify(domains),{eventText,scope:target?'personal':'global',targetSimId:targetId,histories,sims:selected.map(profile)});
  if(!Array.isArray(output.reactions)) fail(502,'The story response could not be resolved. Please try again.');
  const valid=output.reactions.filter(r=>r&&selected.some(s=>String(s._id)===r.simId&&s.activeDomains.includes(r.domain)));
  if(!valid.length) fail(422,'No character impact was resolved. Add more context about who or what this event affects and try again.');
@@ -35,14 +42,17 @@ export async function submit(req,res){
  seen.add(r.simId);
  if(deceasedIds.has(r.simId)){
   sim.lifeStatus='deceased';sim.deceasedAt=new Date();
+  if(typeof r.currentSummary==='string'&&r.currentSummary.trim()) sim.currentSummary=r.currentSummary.trim().slice(0,2000);
+  sim.currentFear='';
   await sim.save();updated.push(sim);
   reactions.push({sim:sim._id,domain:r.domain,meterDeltas:{},narrative:String(r.narrative||'Their life has ended.').slice(0,3000),offerIntervention:false,interventionChoices:[]});
   continue;
  }
  const result=applyReaction(sim,r.meterDeltas);
  const personalityChange=evolvePersonality(sim,r.traitChanges,r.personalityReason);
+ const profileUpdate=updateCurrentProfile(sim,r);
  await sim.save();updated.push(sim);pendingEvents.push(...result.pending);
- reactions.push({sim:sim._id,domain:r.domain,personalityChange,meterDeltas:result.meterDeltas,before:result.before,after:result.after,narrative:String(r.narrative||'').slice(0,3000),offerIntervention:!!r.offerIntervention,interventionChoices:Array.isArray(r.interventionChoices)?r.interventionChoices.filter(x=>typeof x==='string').slice(0,3):[]});
+ reactions.push({sim:sim._id,domain:r.domain,personalityChange,profileUpdate,meterDeltas:result.meterDeltas,before:result.before,after:result.after,narrative:String(r.narrative||'').slice(0,3000),offerIntervention:!!r.offerIntervention,interventionChoices:Array.isArray(r.interventionChoices)?r.interventionChoices.filter(x=>typeof x==='string').slice(0,3):[]});
  }
  for(const sim of selected) if(deceasedIds.has(String(sim._id))&&!updated.some(s=>String(s._id)===String(sim._id))){
   sim.lifeStatus='deceased';sim.deceasedAt=new Date();await sim.save();updated.push(sim);
@@ -80,8 +90,10 @@ export async function intervene(req,res){
  if(!reaction?.offerIntervention||reaction.interventionChoice||![...reaction.interventionChoices,'Let them handle it naturally'].includes(choice)) fail(400,'Invalid intervention');
  const sim=await Sim.findOne({_id:reaction.sim,owner:req.userId});
  if(!sim||sim.lifeStatus==='deceased') fail(409,'This character cannot make new choices.');
- const result=await callGroq('Resolve the chosen fictional intervention. Return {narrative:string,meterDeltas:{meterName:number}} with small changes.',{sim:profile(sim),event:log.originalEventText||log.eventText,choice});
+ const result=await callGroq('Resolve the chosen fictional intervention. Return {narrative:string,meterDeltas:{meterName:number},currentSummary:string,currentFear:string} with small changes. Update current circumstances and concerns based on the choice.',{sim:profile(sim),event:log.originalEventText||log.eventText,choice});
  const resolution=applyReaction(sim,result.meterDeltas);
+ const profileUpdate=updateCurrentProfile(sim,result);
+ if(profileUpdate) reaction.profileUpdate=profileUpdate;
  reaction.interventionChoice=choice;reaction.interventionOutcome=String(result.narrative||'').slice(0,3000);
  await sim.save();log.pendingEvents.push(...resolution.pending);await log.save();
  res.json({log,sims:[sim]});

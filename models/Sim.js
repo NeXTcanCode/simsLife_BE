@@ -15,7 +15,7 @@ export default mongoose.model('Sim',new Schema({
   traits:Object.fromEntries(traitNames.map(k=>[k,scale])),
   politics:{alignment:{type:String,enum:['progressive','conservative','centrist','apolitical','unspecified'],default:'unspecified'},engagement:scale},
   faith:{religion:{type:String,default:'unspecified'},devoutness:scale},
-  biggestFear:{type:String,default:''},relationships:[relation],
+  biggestFear:{type:String,default:''},currentSummary:{type:String,maxlength:2000,default:''},currentFear:{type:String,maxlength:500,default:null},relationships:[relation],
   meters:{type:Schema.Types.Mixed,default:{}},baseline:{type:Schema.Types.Mixed,default:{}},
   highStressTurns:{type:Number,default:0}
 },{timestamps:true}));

@@ -1,3 +1,5 @@
+import EventLog from '../models/EventLog.js';
+import {callGroq} from '../services/groqService.js';
 import Sim from '../models/Sim.js';
 import {normalizeCharacter} from '../services/characterProfile.js';
 import {domains,traitNames} from '../models/domain.js';
@@ -47,5 +49,20 @@ export async function relationship(req,res){
  if(!target||String(target._id)===String(sim._id)) fail(400,'Invalid relationship target');
  sim.relationships=sim.relationships.filter(r=>String(r.sim)!==String(target._id));
  sim.relationships.push({sim:target._id,type:req.body.type,closeness:req.body.closeness??5});
+ await sim.save();res.json(sim);
+}
+
+export async function refreshProfile(req,res){
+ const sim=await owned(req);
+ if(sim.lifeStatus==='deceased') fail(409,'A deceased character’s profile is read-only.');
+ const logs=await EventLog.find({owner:req.userId,deletedAt:null,'reactions.sim':sim._id}).sort({turnNumber:-1}).limit(30);
+ const history=logs.reverse().map(log=>{
+  const reaction=log.reactions.find(r=>String(r.sim)===String(sim._id));
+  return {turn:log.turnNumber,event:log.originalEventText||log.eventText,narrative:reaction?.narrative};
+ });
+ const result=await callGroq('Summarize the current life of this fictional character using only their backstory and their own recorded history. Return {currentSummary:string,currentFear:string}. Describe present circumstances, including changes to work and relationships. Update fears to reflect current circumstances. Use an empty currentFear if no concern is supported. Do not invent events.',{name:sim.name,backstory:sim.backstory,initialFear:sim.biggestFear,history});
+ if(typeof result.currentSummary!=='string'||!result.currentSummary.trim()||typeof result.currentFear!=='string') fail(502,'Could not refresh the profile. Please try again.');
+ sim.currentSummary=result.currentSummary.trim().slice(0,2000);
+ sim.currentFear=result.currentFear.trim().slice(0,500);
  await sim.save();res.json(sim);
 }

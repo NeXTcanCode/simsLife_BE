@@ -24,7 +24,7 @@ export async function create(req,res){
  res.status(201).json(sim);
 }
 export async function list(req,res){res.json(await Sim.find({owner:req.userId}).sort({createdAt:-1}));}
-export async function get(req,res){const sim=await owned(req);await sim.populate('relationships.sim','name age');res.json(sim);}
+export async function get(req,res){const sim=await owned(req);if(req.query.populate!=='false') await sim.populate('relationships.sim','name age');res.json(sim);}
 export async function update(req,res){
  const sim=await owned(req),fields=allowed(req.body);
  if(sim.lifeStatus==='deceased') fail(409,'A deceased character’s profile is read-only.');

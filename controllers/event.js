@@ -1,5 +1,6 @@
 import Sim from '../models/Sim.js';
 import EventLog from '../models/EventLog.js';
+import {evolvePersonality} from '../services/personalityEvolution.js';
 import {domains} from '../models/domain.js';
 import {callGroq} from '../services/groqService.js';
 import {candidates,applyReaction,livingSims} from '../services/gameEngine.js';
@@ -14,8 +15,13 @@ export async function submit(req,res){
  if(targetId&&!target) fail(409,'This character is unavailable for personal updates.');
  const selected=target?[target,...alive.filter(s=>String(s._id)!==targetId&&((target.relationships||[]).some(r=>String(r.sim)===String(s._id))||(s.relationships||[]).some(r=>String(r.sim)===targetId)))].slice(0,8):candidates(eventText,alive);
  if(!selected.length) fail(400,'There are no living Sims available for this chapter.');
+ const recent=await EventLog.find({owner:req.userId,deletedAt:null,'reactions.sim':{$in:selected.map(s=>s._id)}}).sort({turnNumber:-1}).limit(80);
+ const histories=Object.fromEntries(selected.map(s=>[String(s._id),recent.flatMap(log=>{
+  const reaction=log.reactions.find(r=>String(r.sim)===String(s._id));
+  return reaction?[{turn:log.turnNumber,event:log.originalEventText||log.eventText,narrative:reaction.narrative,personalityChange:reaction.personalityChange}]:[];
+ }).slice(0,6).reverse()]));
  let output={reactions:[]};
- if(selected.length) output=await callGroq('Resolve fictional life event. Return {deceasedSimIds:string[],reactions:[{simId,domain,meterDeltas:{meterName:number},narrative,offerIntervention:boolean,interventionChoices:string[]}]}. Only include a sim ID in deceasedSimIds when the event explicitly states that this character dies. Never infer death from figurative language, danger or the death of another person. A personal update concerns the target first; other listed characters may experience indirect effects. Use backstories to assess local and economic events even when no Sim is named. Return one combined reaction per affected Sim, using their exact id as simId. Include changes across all affected active meters in a flat meterDeltas object. Set domain to the primary affected active domain. Only use active domains and their meters. Typical deltas 5-35, severe up to 50. Respect traits. Meter map '+JSON.stringify(domains),{eventText,scope:target?'personal':'global',targetSimId:targetId,sims:selected.map(profile)});
+ if(selected.length) output=await callGroq('Resolve fictional life event. Return {deceasedSimIds:string[],reactions:[{simId,domain,meterDeltas:{meterName:number},narrative,traitChanges:{traitName:number},personalityReason:string,offerIntervention:boolean,interventionChoices:string[]}]}. Only include a sim ID in deceasedSimIds when the event explicitly states that this character dies. Never infer death from figurative language, danger or the death of another person. A personal update concerns the target first; other listed characters may experience indirect effects. Use backstories to assess local and economic events even when no Sim is named. Return one combined reaction per affected Sim, using their exact id as simId. Include changes across all affected active meters in a flat meterDeltas object. Set domain to the primary affected active domain. Only use active domains and their meters. Typical deltas 5-35, severe up to 50. Respect traits. Use each character’s own history to maintain continuity. For significant experiences suggest lasting trait changes of -1, 0, or 1 only when justified, with a brief personalityReason. Omit traitChanges for ordinary events. Meter map '+JSON.stringify(domains),{eventText,scope:target?'personal':'global',targetSimId:targetId,histories,sims:selected.map(profile)});
  if(!Array.isArray(output.reactions)) fail(502,'The story response could not be resolved. Please try again.');
  const valid=output.reactions.filter(r=>r&&selected.some(s=>String(s._id)===r.simId&&s.activeDomains.includes(r.domain)));
  if(!valid.length) fail(422,'No character impact was resolved. Add more context about who or what this event affects and try again.');
@@ -34,8 +40,9 @@ export async function submit(req,res){
   continue;
  }
  const result=applyReaction(sim,r.meterDeltas);
+ const personalityChange=evolvePersonality(sim,r.traitChanges,r.personalityReason);
  await sim.save();updated.push(sim);pendingEvents.push(...result.pending);
- reactions.push({sim:sim._id,domain:r.domain,meterDeltas:result.meterDeltas,before:result.before,after:result.after,narrative:String(r.narrative||'').slice(0,3000),offerIntervention:!!r.offerIntervention,interventionChoices:Array.isArray(r.interventionChoices)?r.interventionChoices.filter(x=>typeof x==='string').slice(0,3):[]});
+ reactions.push({sim:sim._id,domain:r.domain,personalityChange,meterDeltas:result.meterDeltas,before:result.before,after:result.after,narrative:String(r.narrative||'').slice(0,3000),offerIntervention:!!r.offerIntervention,interventionChoices:Array.isArray(r.interventionChoices)?r.interventionChoices.filter(x=>typeof x==='string').slice(0,3):[]});
  }
  for(const sim of selected) if(deceasedIds.has(String(sim._id))&&!updated.some(s=>String(s._id)===String(sim._id))){
   sim.lifeStatus='deceased';sim.deceasedAt=new Date();await sim.save();updated.push(sim);
@@ -97,4 +104,20 @@ export async function remove(req,res){
  );
  if(!log) fail(404,'Event not found');
  res.json({id:String(log._id)});
+}
+
+export async function timeline(req,res){
+ const simId=id(req.params.simId);
+ const sim=await Sim.findOne({_id:simId,owner:req.userId});
+ if(!sim) fail(404,'Sim not found');
+ const page=Math.max(1,parseInt(req.query.page)||1);
+ const limit=10;
+ const logs=await EventLog.find({owner:req.userId,deletedAt:null,$or:[{'reactions.sim':simId},{targetSim:simId},{deceasedSimIds:simId}]})
+  .sort({turnNumber:1,_id:1}).skip((page-1)*limit).limit(limit+1);
+ const entries=logs.slice(0,limit).map(log=>({
+  _id:log._id,turnNumber:log.turnNumber,eventText:log.eventText,scope:log.scope||'global',createdAt:log.createdAt,
+  deceased:log.deceasedSimIds?.some(x=>String(x)===simId)||false,
+  reaction:log.reactions.find(r=>String(r.sim)===simId)||null
+ }));
+ res.json({origin:{name:sim.name,age:sim.age,backstory:sim.backstory,baseline:sim.baseline},entries,page,hasNext:logs.length>limit});
 }

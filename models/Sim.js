@@ -6,6 +6,7 @@ const relation=new Schema({sim:{type:Schema.Types.ObjectId,ref:'Sim',required:tr
 export default mongoose.model('Sim',new Schema({
   owner:{type:Schema.Types.ObjectId,ref:'User',required:true,index:true},
   name:{type:String,required:true,trim:true,maxlength:100},age:{type:Number,required:true,min:0,max:120},
+  lifeStatus:{type:String,enum:['alive','deceased'],default:'alive'},deceasedAt:Date,
   backstory:{type:String,required:true,maxlength:12000},
   activeDomains:{type:[{type:String,enum:Object.keys(domains)}],default:[]},
   skills:[{name:String,level:{type:Number,min:1,max:10}}],

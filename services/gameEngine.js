@@ -12,7 +12,9 @@ export async function inferProfile(backstory,extra){
  const raw=await callGroq('Infer a fictional character from plain English. Extract name and integer age from the story when available. If absent, invent a plausible name and adult age. Fill missing details consistently. Return name, age, activeDomains (subset of '+Object.keys(domains).join(',')+'), traits ('+traitNames.join(',')+' each 1-10), politics {alignment (progressive/conservative/centrist/apolitical/unspecified only), engagement (number 1-10)}, faith {religion (string), devoutness (number 1-10)}, biggestFear, marketValue (1-10), financialCushionMonths, skills [{name (string),level (number 1-10, never a label)}], baseline (flat meter name to 0-100). Meter map: '+JSON.stringify(domains),{backstory,...extra});
  return raw;
 }
+export function livingSims(sims){return sims.filter(s=>s.lifeStatus!=='deceased');}
 export function candidates(text,sims){
+ sims=livingSims(sims);
  // Small rosters can be assessed together, including events without explicit names.
  if(sims.length<=8) return sims;
  const lower=text.toLowerCase();

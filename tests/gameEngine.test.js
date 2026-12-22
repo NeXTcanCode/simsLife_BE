@@ -22,3 +22,9 @@ test('flat or nested numeric deltas update the meters returned to clients',()=>{
 test('nested baselines preserve inferred values',()=>{
  assert.equal(normalizeProfile({activeDomains:['finance'],baseline:{finance:{financialSecurity:'72'}}}).meters.financialSecurity,72);
 });
+test('deceased Sims are excluded from all candidate selection',()=>{
+ const dead={...sim(),lifeStatus:'deceased'};
+ const alive={...sim(),_id:'two',name:'Maya',lifeStatus:'alive'};
+ assert.deepEqual(candidates('Shivam starts dating',[dead,alive]).map(s=>s._id),['two']);
+ assert.deepEqual(candidates('Shivam starts dating',[dead]),[]);
+});

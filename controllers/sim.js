@@ -27,6 +27,7 @@ export async function list(req,res){res.json(await Sim.find({owner:req.userId}).
 export async function get(req,res){const sim=await owned(req);await sim.populate('relationships.sim','name age');res.json(sim);}
 export async function update(req,res){
  const sim=await owned(req),fields=allowed(req.body);
+ if(sim.lifeStatus==='deceased') fail(409,'A deceased character’s profile is read-only.');
  if(fields.name!==undefined) fields.name=clean(fields.name,100);
  if(fields.backstory!==undefined) fields.backstory=clean(fields.backstory,12000);
  if(fields.activeDomains||fields.baseline){
@@ -42,6 +43,7 @@ export async function remove(req,res){
 }
 export async function relationship(req,res){
  const sim=await owned(req),target=await Sim.findOne({_id:id(req.body.simId),owner:req.userId});
+ if(sim.lifeStatus==='deceased'||target?.lifeStatus==='deceased') fail(409,'Relationships cannot be changed for a deceased character.');
  if(!target||String(target._id)===String(sim._id)) fail(400,'Invalid relationship target');
  sim.relationships=sim.relationships.filter(r=>String(r.sim)!==String(target._id));
  sim.relationships.push({sim:target._id,type:req.body.type,closeness:req.body.closeness??5});
